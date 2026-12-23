@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use walkdir::WalkDir;
 
 pub mod brew;
 pub mod duplicates;
@@ -11,6 +10,7 @@ pub mod startup;
 pub mod privacy;
 pub mod trash;
 pub mod space;
+pub mod storage;
 pub mod sys;
 pub mod dev;
 
@@ -19,6 +19,7 @@ pub struct ScanResult {
     pub name: String,
     pub path: String,
     pub size: u64,
+    #[serde(rename = "isDirectory", alias = "is_directory")]
     pub is_directory: bool,
     pub modified: Option<SystemTime>,
     pub category: String,
@@ -27,15 +28,7 @@ pub struct ScanResult {
 }
 
 pub fn get_path_size<P: AsRef<Path>>(path: P) -> std::io::Result<u64> {
-    let mut total_size = 0;
-    for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
-        if let Ok(metadata) = entry.metadata() {
-            if metadata.is_file() {
-                total_size += metadata.len();
-            }
-        }
-    }
-    Ok(total_size)
+    Ok(space::physical_path_size(path.as_ref()))
 }
 
 pub fn scan_system<F>(mut on_progress: F) -> Result<Vec<ScanResult>, std::io::Error>

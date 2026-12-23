@@ -23,13 +23,7 @@ fn parse_size(size_str: &str) -> u64 {
 }
 
 fn get_dir_size(path: &Path) -> u64 {
-    WalkDir::new(path)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.metadata().ok())
-        .filter(|m| m.is_file())
-        .map(|m| m.len())
-        .sum()
+    crate::space::physical_path_size(path)
 }
 
 pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
@@ -86,12 +80,30 @@ pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
 
             if let Some(t) = matched_type {
                 let size = get_dir_size(entry.path());
+                let modified = entry
+                    .path()
+                    .parent()
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .and_then(|m| m.modified().ok())
+                    .or_else(|| entry.metadata().ok().and_then(|m| m.modified().ok()));
+                let project_label = entry
+                    .path()
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|p| {
+                        format!(
+                            "{} / {}",
+                            p.to_string_lossy(),
+                            entry.file_name().to_string_lossy()
+                        )
+                    })
+                    .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
                 results.push(ScanResult {
-                    name: entry.path().file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    name: project_label,
                     path: entry.path().to_string_lossy().into_owned(),
                     size,
                     is_directory: true,
-                    modified: None,
+                    modified,
                     scan_type: t.to_string(),
                     category: "Developer Tools".to_string(),
                 });

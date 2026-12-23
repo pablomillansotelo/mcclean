@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::process::Command;
 use crate::ScanResult;
 
@@ -146,7 +145,15 @@ pub fn uninstall_brew(name: &str) -> Result<bool, String> {
     // Strip out (Outdated) or (Leaf) tags if they exist from the UI
     let package_name = name.split(' ').next().unwrap_or(name);
 
-    let output = Command::new("brew")
+    let brew_path = if std::path::Path::new("/opt/homebrew/bin/brew").exists() {
+        "/opt/homebrew/bin/brew"
+    } else if std::path::Path::new("/usr/local/bin/brew").exists() {
+        "/usr/local/bin/brew"
+    } else {
+        "brew"
+    };
+
+    let output = Command::new(brew_path)
         .arg("uninstall")
         .arg(package_name)
         .output()

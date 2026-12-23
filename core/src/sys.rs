@@ -31,8 +31,11 @@ pub struct CpuStats {
 
 pub fn get_system_stats() -> Result<SystemStats, String> {
     let mut sys = System::new_all();
-    sys.refresh_all();
-    
+    sys.refresh_cpu_usage();
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+
     let disks = Disks::new_with_refreshed_list();
     
     let total_memory = sys.total_memory();
@@ -55,10 +58,28 @@ pub fn get_system_stats() -> Result<SystemStats, String> {
 
     let mut total_disk = 0;
     let mut free_disk = 0;
-    
-    for disk in &disks {
-        total_disk += disk.total_space();
-        free_disk += disk.available_space();
+
+    // On macOS APFS, multiple mounted volumes (e.g., `/` and `/System/Volumes/Data`)
+    // share the exact same container space. Summing all of them inflates disk totals 2-5x.
+    #[cfg(target_os = "macos")]
+    {
+        let primary_disk = disks
+            .iter()
+            .find(|d| d.mount_point() == std::path::Path::new("/System/Volumes/Data"))
+            .or_else(|| disks.iter().find(|d| d.mount_point() == std::path::Path::new("/")));
+
+        if let Some(disk) = primary_disk {
+            total_disk = disk.total_space();
+            free_disk = disk.available_space();
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        for disk in &disks {
+            total_disk += disk.total_space();
+            free_disk += disk.available_space();
+        }
     }
 
     Ok(SystemStats {

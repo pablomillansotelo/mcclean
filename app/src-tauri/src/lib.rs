@@ -175,6 +175,11 @@ async fn scan_space_lens() -> Result<Vec<ScanResult>, String> {
 }
 
 #[tauri::command]
+async fn analyze_mac_storage() -> Result<mcclean_core::storage::MacStorageAnalysis, String> {
+    mcclean_core::storage::analyze_mac_storage()
+}
+
+#[tauri::command]
 async fn get_trash_size() -> Result<u64, String> {
     mcclean_core::trash::get_trash_size()
 }
@@ -292,6 +297,7 @@ pub fn run() {
             open_security_settings,
             scan_duplicates,
             scan_space_lens,
+            analyze_mac_storage,
             analyze_directory,
             deep_analyze_directory,
             get_trash_size,
