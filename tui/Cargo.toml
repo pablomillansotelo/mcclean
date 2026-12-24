@@ -9,3 +9,4 @@ cliclack = "0.5.4"
 console = "0.15"
 tokio = { version = "1.0", features = ["full"] }
 sys-locale = "0.3.2"
+dirs = "6.0.0"

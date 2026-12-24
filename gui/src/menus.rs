@@ -1,6 +1,8 @@
 #![allow(unexpected_cfgs)]
 
-use gpui::{actions, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui::{actions, App, KeyBinding};
+#[cfg(target_os = "macos")]
+use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 
 actions!(
     mcclean,
@@ -42,6 +44,7 @@ actions!(
     ]
 );
 
+#[cfg(target_os = "macos")]
 pub fn setup_menus_and_keys(cx: &mut App) {
     // Global app-level macOS actions
     cx.on_action(|_: &QuitApp, cx| cx.quit());
@@ -153,5 +156,39 @@ pub fn setup_menus_and_keys(cx: &mut App) {
                 MenuItem::action("Tamaño Amplio", ResizeWide),
             ],
         },
+    ]);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn setup_menus_and_keys(cx: &mut App) {
+    cx.on_action(|_: &QuitApp, cx| cx.quit());
+
+    cx.bind_keys([
+        KeyBinding::new("ctrl-q", QuitApp, None),
+        KeyBinding::new("ctrl-w", CloseWindow, None),
+        KeyBinding::new("f11", ToggleFullscreen, None),
+        KeyBinding::new("ctrl-\\", ToggleSidebar, None),
+        KeyBinding::new("ctrl-k", QuickSearch, None),
+        KeyBinding::new("ctrl-f", QuickSearch, None),
+        KeyBinding::new("ctrl-r", SmartScan, None),
+        KeyBinding::new("ctrl-shift-r", RescanCurrent, None),
+        KeyBinding::new("ctrl-shift-backspace", EmptyTrashAction, None),
+        KeyBinding::new("ctrl-z", UndoAction, None),
+        KeyBinding::new("ctrl-y", RedoAction, None),
+        KeyBinding::new("ctrl-shift-z", RedoAction, None),
+        KeyBinding::new("ctrl-x", CutAction, None),
+        KeyBinding::new("ctrl-c", CopyAction, None),
+        KeyBinding::new("ctrl-v", PasteAction, None),
+        KeyBinding::new("ctrl-a", SelectAllAction, None),
+        KeyBinding::new("ctrl-1", GoDashboard, None),
+        KeyBinding::new("ctrl-2", GoStorage, None),
+        KeyBinding::new("ctrl-3", GoExplorer, None),
+        KeyBinding::new("ctrl-4", GoSystemJunk, None),
+        KeyBinding::new("ctrl-5", GoLargeFiles, None),
+        KeyBinding::new("ctrl-6", GoDuplicates, None),
+        KeyBinding::new("ctrl-7", GoApplications, None),
+        KeyBinding::new("ctrl-8", GoHomebrew, None),
+        KeyBinding::new("ctrl-9", GoDevTools, None),
+        KeyBinding::new("ctrl-0", GoProcesses, None),
     ]);
 }

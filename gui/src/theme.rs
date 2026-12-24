@@ -80,7 +80,24 @@ pub fn reveal_in_finder(path: &str) {
     {
         let _ = Command::new("open").args(["-R", path]).spawn();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        if path.eq_ignore_ascii_case("shell:RecycleBinFolder") {
+            let _ = Command::new("explorer").arg("shell:RecycleBinFolder").spawn();
+        } else {
+            let mut normalized = path.replace('/', "\\");
+            // A trailing backslash would escape the closing quote (drive roots keep it).
+            while normalized.len() > 3 && normalized.ends_with('\\') {
+                normalized.pop();
+            }
+            // Only the path may be quoted; explorer ignores a quoted "/select,...".
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", normalized))
+                .spawn();
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = path;
 }
 

@@ -1,14 +1,26 @@
 mod i18n;
 
 use cliclack::{clear_screen, confirm, input, intro, log, multiselect, outro, select, spinner};
-use console::{style, Term};
+use console::style;
 use mcclean_core::{
-    brew::scan_brew,
+    brew::{scan_brew, uninstall_brew},
     dev::scan_dev_tools,
     space::deep_analyze_directory,
     scan_system,
     trash::move_to_trash,
 };
+
+fn default_home() -> String {
+    dirs::home_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "windows") {
+                "C:\\".to_string()
+            } else {
+                "/".to_string()
+            }
+        })
+}
 use std::error::Error;
 
 #[tokio::main]
@@ -30,11 +42,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
         match choice {
             "dashboard" => {
-                let mut s = spinner();
+                let s = spinner();
                 s.start(i18n::t("scanning_dash", &lang));
                 
                 let sys_res = scan_system(|_, _| {}).unwrap_or_default();
-                let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+                let home = default_home();
                 let dev_res = scan_dev_tools(&home).unwrap_or_default();
                 let brew_res = scan_brew().unwrap_or_default();
                 
@@ -50,13 +62,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 log::remark(format!("☕ {} {} MB ({} {})", i18n::t("dash_brew", &lang), brew_mb, brew_res.len(), i18n::t("packages", &lang)))?;
             }
             "system" | "dev" => {
-                let mut s = spinner();
+                let s = spinner();
                 s.start(i18n::t("scanning", &lang));
 
                 let results = match choice {
                     "system" => scan_system(|_, _| {}).unwrap_or_default(),
                     "dev" => {
-                        let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+                        let home = default_home();
                         scan_dev_tools(&home).unwrap_or_default()
                     }
                     _ => Vec::new(),
@@ -85,7 +97,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 let should_clean = confirm(i18n::t("confirm_clean", &lang)).interact()?;
                 if should_clean {
-                    let mut s_clean = spinner();
+                    let s_clean = spinner();
                     s_clean.start(i18n::t("cleaning", &lang));
 
                     for path in selected {
@@ -99,7 +111,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             "brew" => {
-                let mut s = spinner();
+                let s = spinner();
                 s.start(i18n::t("scanning", &lang));
                 let mut packages = scan_brew().unwrap_or_default();
                 s.stop(i18n::t("scanning_done", &lang));
@@ -115,7 +127,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 let mut multi = multiselect(i18n::t("select_clean", &lang));
                 for p in &packages {
                     let label = format!("{} ({} MB)", p.name, p.size / 1024 / 1024);
-                    multi = multi.item(p.name.clone(), label, "");
+                    let id_or_name = if cfg!(target_os = "windows") {
+                        p.path.clone()
+                    } else {
+                        p.name.clone()
+                    };
+                    multi = multi.item(id_or_name, label, "");
                 }
 
                 let selected: Vec<String> = multi.interact()?;
@@ -127,12 +144,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 let should_clean = confirm(i18n::t("confirm_clean", &lang)).interact()?;
                 if should_clean {
-                    let mut s_clean = spinner();
+                    let s_clean = spinner();
                     s_clean.start(i18n::t("cleaning", &lang));
 
                     for pkg in selected {
-                        // Uninstall via command
-                        let _ = std::process::Command::new("brew").arg("uninstall").arg(&pkg).output();
+                        let _ = uninstall_brew(&pkg);
                     }
 
                     s_clean.stop(i18n::t("cleaned", &lang));
@@ -140,12 +156,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             "space" => {
-                let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+                let home = default_home();
                 let folder: String = input(i18n::t("prompt_folder", &lang))
                     .default_input(&home)
                     .interact()?;
 
-                let mut s = spinner();
+                let s = spinner();
                 s.start(i18n::t("scanning", &lang));
                 
                 match deep_analyze_directory(&folder, |_, _| {}) {

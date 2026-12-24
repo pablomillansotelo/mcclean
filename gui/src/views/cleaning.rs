@@ -1,4 +1,5 @@
 use crate::app::{ConfirmAction, McCleanApp};
+use crate::platform;
 use crate::theme::*;
 use gpui::{div, prelude::*, px, rgb, Context, SharedString};
 
@@ -94,7 +95,7 @@ impl McCleanApp {
                 .child(header)
                 .child(loading_card(
                     "Buscando cachés y logs...",
-                    "Escaneando ~/Library/Caches, ~/Library/Logs, /Library/Caches y /Library/Logs",
+                    platform::JUNK_LOADING_SUBTITLE,
                 ));
         }
 
@@ -193,7 +194,7 @@ impl McCleanApp {
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .cursor_pointer()
                                     .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                    .child("Finder"),
+                                    .child(platform::FILE_MANAGER_NAME),
                             )
                             .child(
                                 div()
@@ -256,7 +257,8 @@ impl McCleanApp {
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
                             .child(format!(
-                                "En Descargas, Documentos, Escritorio y Películas • {} en {} archivos",
+                                "{} • {} en {} archivos",
+                                platform::LARGE_FILES_SUBTITLE_PREFIX,
                                 format_bytes_decimal(total),
                                 self.large_files.len()
                             )),
@@ -293,7 +295,7 @@ impl McCleanApp {
                 .child(header)
                 .child(loading_card(
                     "Buscando archivos mayores a 50 MB...",
-                    "Midiendo tamaño físico real en Descargas, Documentos, Escritorio y Películas",
+                    platform::LARGE_FILES_LOADING_SUBTITLE,
                 ));
         }
 
@@ -392,7 +394,7 @@ impl McCleanApp {
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .cursor_pointer()
                                     .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                    .child("Finder"),
+                                    .child(platform::FILE_MANAGER_NAME),
                             )
                             .child(
                                 div()
@@ -580,7 +582,7 @@ impl McCleanApp {
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
                                         .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                        .child("Finder"),
+                                        .child(platform::FILE_MANAGER_NAME),
                                 )
                                 .child(
                                     div()

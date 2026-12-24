@@ -1,5 +1,4 @@
-use crate::ScanResult;
-use std::process::Command;
+use crate::{hidden_command, ScanResult};
 use walkdir::WalkDir;
 use std::path::Path;
 
@@ -39,6 +38,36 @@ pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
             }
             
             let name = entry.file_name().to_string_lossy().to_string();
+
+            #[cfg(target_os = "windows")]
+            if entry.depth() == 1
+                && matches!(
+                    name.to_lowercase().as_str(),
+                    "appdata"
+                        | "application data"
+                        | "cookies"
+                        | "local settings"
+                        | "my documents"
+                        | "nethood"
+                        | "printhood"
+                        | "recent"
+                        | "sendto"
+                        | "start menu"
+                        | "templates"
+                        | "intelgraphicsprofiles"
+                )
+            {
+                it.skip_current_dir();
+                continue;
+            }
+
+            #[cfg(target_os = "windows")]
+            if let Ok(m) = std::fs::symlink_metadata(entry.path()) {
+                if crate::space::is_symlink_or_reparse(&m) {
+                    it.skip_current_dir();
+                    continue;
+                }
+            }
             
             // Skip hidden folders unless it's .venv or .gradle or .dart_tool
             if name.starts_with('.') && !matches!(name.as_str(), ".venv" | ".gradle" | ".dart_tool") {
@@ -115,7 +144,7 @@ pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
     // 2. Docker & Podman scanning
     for engine in ["docker", "podman"] {
         // Images
-        if let Ok(output) = Command::new(engine).arg("images").arg("--format").arg("{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}").output() {
+        if let Ok(output) = hidden_command(engine).arg("images").arg("--format").arg("{{.ID}}|{{.Repository}}:{{.Tag}}|{{.Size}}").output() {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 for line in stdout.lines() {
@@ -139,7 +168,7 @@ pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
         }
         
         // Containers
-        if let Ok(output) = Command::new(engine).arg("ps").arg("-a").arg("--format").arg("{{.ID}}|{{.Names}}|{{.Size}}|{{.State}}").output() {
+        if let Ok(output) = hidden_command(engine).arg("ps").arg("-a").arg("--format").arg("{{.ID}}|{{.Names}}|{{.Size}}|{{.State}}").output() {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 for line in stdout.lines() {
@@ -169,7 +198,7 @@ pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
     }
 
     // 3. Nix environments
-    if let Ok(output) = Command::new("nix-env").arg("-q").output() {
+    if let Ok(output) = hidden_command("nix-env").arg("-q").output() {
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines() {
@@ -189,7 +218,7 @@ pub fn scan_dev_tools(base_path: &str) -> Result<Vec<ScanResult>, String> {
     }
     
     // Add Nix GC dummy item
-    if Command::new("nix-env").arg("--version").output().is_ok() {
+    if hidden_command("nix-env").arg("--version").output().is_ok() {
         results.push(ScanResult {
             name: "Nix Garbage Collection (Limpiar Generaciones Viejas)".to_string(),
             path: "nix:gc:".to_string(),

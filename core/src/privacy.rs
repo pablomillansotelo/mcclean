@@ -1,6 +1,5 @@
-use crate::ScanResult;
+use crate::{get_path_size, ScanResult};
 use std::fs;
-use crate::get_path_size;
 
 pub fn scan_privacy() -> Result<Vec<ScanResult>, String> {
     let mut results = Vec::new();
@@ -9,11 +8,50 @@ pub fn scan_privacy() -> Result<Vec<ScanResult>, String> {
         None => return Err("Home directory not found".to_string()),
     };
 
+    #[cfg(not(target_os = "windows"))]
     let browsers = vec![
         ("Safari History", home.join("Library/Safari/History.db")),
-        ("Chrome History", home.join("Library/Application Support/Google/Chrome/Default/History")),
-        ("Firefox History", home.join("Library/Application Support/Firefox/Profiles")),
+        (
+            "Chrome History",
+            home.join("Library/Application Support/Google/Chrome/Default/History"),
+        ),
+        (
+            "Firefox History",
+            home.join("Library/Application Support/Firefox/Profiles"),
+        ),
     ];
+
+    #[cfg(target_os = "windows")]
+    let browsers = {
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        let roaming = std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        vec![
+            (
+                "Chrome History",
+                local.join(r"Google\Chrome\User Data\Default\History"),
+            ),
+            (
+                "Edge History",
+                local.join(r"Microsoft\Edge\User Data\Default\History"),
+            ),
+            (
+                "Brave History",
+                local.join(r"BraveSoftware\Brave-Browser\User Data\Default\History"),
+            ),
+            (
+                "Opera History",
+                roaming.join(r"Opera Software\Opera Stable\History"),
+            ),
+            (
+                "Firefox History",
+                roaming.join(r"Mozilla\Firefox\Profiles"),
+            ),
+        ]
+    };
 
     for (name, path) in browsers {
         if path.exists() {
@@ -36,11 +74,19 @@ pub fn scan_privacy() -> Result<Vec<ScanResult>, String> {
 pub fn clean_privacy(path: &str) -> Result<bool, String> {
     let p = std::path::Path::new(path);
     if p.exists() {
-        if p.is_dir() {
-            fs::remove_dir_all(p).map_err(|e| e.to_string())?;
+        let res = if p.is_dir() {
+            fs::remove_dir_all(p)
         } else {
-            fs::remove_file(p).map_err(|e| e.to_string())?;
-        }
+            fs::remove_file(p)
+        };
+        res.map_err(|e| {
+            #[cfg(target_os = "windows")]
+            if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32) {
+                return "El archivo está en uso. Cierra el navegador e intenta de nuevo."
+                    .to_string();
+            }
+            e.to_string()
+        })?;
         Ok(true)
     } else {
         Ok(false)

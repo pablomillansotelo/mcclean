@@ -2,8 +2,14 @@ use crate::space::physical_and_logical_size;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
+#[cfg(not(target_os = "windows"))]
 use sysinfo::Disks;
+
+#[cfg(target_os = "windows")]
+#[path = "storage_win.rs"]
+mod storage_win;
 
 /// Safety level indicating how safe it is to delete or clean an item.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -122,8 +128,9 @@ pub fn evict_icloud_path(path: &str) -> Result<bool, String> {
     }
 }
 
-const MIN_ITEM_BYTES: u64 = 5 * 1024 * 1024; // 5 MB minimum to avoid noise
+pub(super) const MIN_ITEM_BYTES: u64 = 5 * 1024 * 1024; // 5 MB minimum to avoid noise
 
+#[cfg(not(target_os = "windows"))]
 fn get_primary_volume_stats() -> (String, u64, u64, u64) {
     let disks = Disks::new_with_refreshed_list();
     let primary = disks
@@ -147,6 +154,7 @@ fn get_primary_volume_stats() -> (String, u64, u64, u64) {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn list_local_snapshots() -> Vec<String> {
     #[cfg(target_os = "macos")]
     {
@@ -166,7 +174,7 @@ fn list_local_snapshots() -> Vec<String> {
     Vec::new()
 }
 
-fn measure_single_target(
+pub(super) fn measure_single_target(
     name: &str,
     path: PathBuf,
     category_id: &str,
@@ -195,7 +203,7 @@ fn measure_single_target(
     })
 }
 
-fn scan_top_children(
+pub(super) fn scan_top_children(
     dir: &Path,
     category_id: &str,
     safety: CleanupSafety,
@@ -244,6 +252,7 @@ fn scan_top_children(
     items
 }
 
+#[cfg(not(target_os = "windows"))]
 fn scan_system_data(home: &Path) -> StorageCategory {
     let mut items = Vec::new();
 
@@ -368,6 +377,7 @@ fn scan_system_data(home: &Path) -> StorageCategory {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn scan_developer(home: &Path) -> StorageCategory {
     let targets: Vec<(&str, PathBuf, CleanupSafety, &str, &str, bool)> = vec![
         (
@@ -619,6 +629,7 @@ fn scan_developer(home: &Path) -> StorageCategory {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn scan_applications(home: &Path) -> StorageCategory {
     let mut items = Vec::new();
     for dir in [PathBuf::from("/Applications"), home.join("Applications")] {
@@ -654,6 +665,7 @@ fn scan_applications(home: &Path) -> StorageCategory {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn scan_documents_and_downloads(home: &Path) -> StorageCategory {
     let mut items = Vec::new();
 
@@ -730,6 +742,7 @@ fn scan_documents_and_downloads(home: &Path) -> StorageCategory {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn scan_media_and_messages(home: &Path) -> StorageCategory {
     let targets: Vec<(&str, PathBuf, CleanupSafety, &str)> = vec![
         (
@@ -790,6 +803,7 @@ fn scan_media_and_messages(home: &Path) -> StorageCategory {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn scan_cloud_and_trash(home: &Path) -> (StorageCategory, StorageCategory) {
     let mut cloud_items = Vec::new();
     let icloud_docs = home.join("Library/Mobile Documents/com~apple~CloudDocs");
@@ -873,6 +887,13 @@ fn scan_cloud_and_trash(home: &Path) -> (StorageCategory, StorageCategory) {
 /// Runs a fast, parallel, APFS-accurate macOS storage analysis focused on what
 /// actually consumes SSD space on a Mac.
 pub fn analyze_mac_storage() -> Result<MacStorageAnalysis, String> {
+    #[cfg(target_os = "windows")]
+    {
+        return storage_win::analyze_windows_storage();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
     let home = dirs::home_dir().ok_or_else(|| "Home directory not found".to_string())?;
     let (volume_name, total_bytes, used_bytes, free_bytes) = get_primary_volume_stats();
 
@@ -930,9 +951,10 @@ pub fn analyze_mac_storage() -> Result<MacStorageAnalysis, String> {
         categories,
         top_reclaimable,
     })
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     use super::*;
 

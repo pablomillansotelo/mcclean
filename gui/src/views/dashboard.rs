@@ -1,4 +1,5 @@
 use crate::app::{ActiveTab, ConfirmAction, McCleanApp};
+use crate::platform;
 use crate::theme::*;
 use gpui::{div, prelude::*, px, rgb, Context};
 use mcclean_core::storage::open_full_disk_access_settings;
@@ -12,7 +13,7 @@ impl McCleanApp {
             .unwrap_or(0);
         let junk_total: u64 = self.system_junk.iter().map(|i| i.size).sum();
         let dev_total: u64 = self.dev_items.iter().map(|i| i.size).sum();
-        let apps_total: u64 = self.apps.iter().map(|i| i.size).sum();
+        let apps_total = self.apps_total_size();
 
         let disk_summary = if let Some(s) = &self.storage {
             format!(
@@ -25,7 +26,8 @@ impl McCleanApp {
         } else if let Some(st) = &self.stats {
             let used = st.disk.total.saturating_sub(st.disk.free);
             format!(
-                "Macintosh HD • {} de {} en uso ({} libres)",
+                "{} • {} de {} en uso ({} libres)",
+                platform::STORAGE_DEFAULT_VOLUME,
                 format_bytes_decimal(used),
                 format_bytes_decimal(st.disk.total),
                 format_bytes_decimal(st.disk.free)
@@ -179,7 +181,7 @@ impl McCleanApp {
                                     .text_2xl()
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child("Resumen de tu Mac"),
+                                    .child(platform::DASHBOARD_TITLE),
                             )
                             .child(
                                 div()
@@ -207,7 +209,7 @@ impl McCleanApp {
                                 this.trigger_smart_scan(cx);
                             }))
                             .child(if is_scanning {
-                                "Escaneando Mac..."
+                                platform::DASHBOARD_SCAN_BUSY
                             } else {
                                 "Escaneo Inteligente"
                             }),
@@ -227,7 +229,7 @@ impl McCleanApp {
                         } else {
                             "—".to_string()
                         },
-                        "Ver Radiografía Mac →".to_string(),
+                        platform::DASHBOARD_STORAGE_HINT.to_string(),
                         ACCENT_PRIMARY,
                         ActiveTab::Storage,
                     ))
@@ -292,7 +294,8 @@ impl McCleanApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .child(format!(
-                                        "Papelera de macOS: {}",
+                                        "{}: {}",
+                                        platform::DASHBOARD_TRASH_LABEL,
                                         format_bytes_decimal(self.trash_bytes)
                                     )),
                             )
@@ -339,11 +342,11 @@ impl McCleanApp {
                             .flex()
                             .flex_wrap()
                             .gap_2()
-                            .child(self.quick_link("ql-storage", "Radiografía Mac", ActiveTab::Storage, cx))
+                            .child(self.quick_link("ql-storage", platform::STORAGE_NAV_LABEL, ActiveTab::Storage, cx))
                             .child(self.quick_link("ql-exp", "Explorador de Espacio", ActiveTab::SpaceExplorer, cx))
                             .child(self.quick_link("ql-large", "Archivos Grandes", ActiveTab::LargeFiles, cx))
                             .child(self.quick_link("ql-dups", "Duplicados", ActiveTab::Duplicates, cx))
-                            .child(self.quick_link("ql-brew", "Homebrew", ActiveTab::Homebrew, cx))
+                            .child(self.quick_link("ql-brew", platform::PKG_NAV_LABEL, ActiveTab::Homebrew, cx))
                             .child(self.quick_link("ql-startup", "Inicio", ActiveTab::Startup, cx))
                             .child(self.quick_link("ql-privacy", "Privacidad", ActiveTab::Privacy, cx))
                             .child(self.quick_link("ql-procs", "Procesos", ActiveTab::Processes, cx)),

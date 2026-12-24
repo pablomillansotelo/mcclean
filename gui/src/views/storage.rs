@@ -1,4 +1,5 @@
 use crate::app::{ConfirmAction, McCleanApp, SortMode};
+use crate::platform;
 use crate::theme::*;
 use gpui::{div, prelude::*, px, rgb, Context, SharedString};
 use mcclean_core::storage::{open_full_disk_access_settings, CleanupSafety, StorageItem};
@@ -29,7 +30,7 @@ impl McCleanApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child("Espacio físico real en APFS (st_blocks) — enfocado en lo que consume tu Mac"),
+                            .child(platform::STORAGE_VIEW_SUBTITLE),
                     ),
             )
             .child(
@@ -62,8 +63,8 @@ impl McCleanApp {
                 .size_full()
                 .child(header)
                 .child(loading_card(
-                    "Analizando categorías de macOS en paralelo...",
-                    "Midiendo Cachés, Application Support, Desarrollador, Apps y Nube local",
+                    platform::STORAGE_LOADING_TITLE,
+                    platform::STORAGE_LOADING_SUBTITLE,
                 ));
         }
 
@@ -192,7 +193,7 @@ impl McCleanApp {
                 }
             } else {
                 (
-                    "Top Recuperable en tu Mac".to_string(),
+                    platform::STORAGE_TOP_TITLE.to_string(),
                     "Cachés, herramientas de desarrollo y datos de apps ordenados por espacio real ocupado."
                         .to_string(),
                     storage.top_reclaimable.clone(),
@@ -403,7 +404,7 @@ impl McCleanApp {
                 .on_click(move |_, _, _| {
                     reveal_in_finder(&path_for_finder);
                 })
-                .child("Finder"),
+                .child(platform::FILE_MANAGER_NAME),
         );
 
         if is_icloud_evictable {

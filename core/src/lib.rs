@@ -31,6 +31,17 @@ pub fn get_path_size<P: AsRef<Path>>(path: P) -> std::io::Result<u64> {
     Ok(space::physical_path_size(path.as_ref()))
 }
 
+pub(crate) fn hidden_command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
 pub fn scan_system<F>(mut on_progress: F) -> Result<Vec<ScanResult>, std::io::Error>
 where
     F: FnMut(&str, usize),
@@ -39,6 +50,7 @@ where
         std::io::Error::new(std::io::ErrorKind::NotFound, "Home directory not found")
     })?;
 
+    #[cfg(not(target_os = "windows"))]
     let targets = vec![
         (
             "System Caches",
@@ -61,6 +73,37 @@ where
             "User Cache",
         ),
     ];
+
+    #[cfg(target_os = "windows")]
+    let targets = {
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home_dir.join("AppData").join("Local"));
+        vec![
+            ("User Temp", std::env::temp_dir(), "User Temp"),
+            (
+                "Windows Temp",
+                PathBuf::from(r"C:\Windows\Temp"),
+                "System Temp",
+            ),
+            ("Crash Dumps", local.join("CrashDumps"), "Crash Dumps"),
+            (
+                "Windows Error Reports",
+                local.join(r"Microsoft\Windows\WER"),
+                "System Logs",
+            ),
+            (
+                "DirectX Shader Cache",
+                local.join("D3DSCache"),
+                "User Cache",
+            ),
+            (
+                "Explorer Cache",
+                local.join(r"Microsoft\Windows\Explorer"),
+                "User Cache",
+            ),
+        ]
+    };
 
     let mut results = Vec::new();
     let mut total_items = 0;
