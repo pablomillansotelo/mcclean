@@ -12,6 +12,7 @@ use std::os::unix::fs::MetadataExt;
 /// Virtual, synthetic, or APFS firmlinked volume mountpoints on macOS that must
 /// be excluded when traversing `/` to avoid double/triple-counting the same
 /// underlying APFS Data volume or reading pseudo-filesystems.
+#[cfg(target_os = "macos")]
 const MACOS_EXCLUDED_ROOT_PATHS: &[&str] = &[
     "/System/Volumes/Data",
     "/System/Volumes/Preboot",
@@ -27,6 +28,45 @@ const MACOS_EXCLUDED_ROOT_PATHS: &[&str] = &[
     "/home",
     "/cores",
 ];
+
+#[cfg(target_os = "windows")]
+fn is_windows_excluded_path(path: &Path) -> bool {
+    let lower = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let trimmed = lower.trim_end_matches('\\');
+    if trimmed.ends_with("\\windows\\winsxs") {
+        return true;
+    }
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        let name_lower = name.to_lowercase();
+        if matches!(
+            name_lower.as_str(),
+            "$recycle.bin"
+                | "system volume information"
+                | "config.msi"
+                | "recovery"
+                | "perflogs"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+pub(crate) fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FolderAnalysisResult {
@@ -64,7 +104,13 @@ pub fn should_skip_path(path: &Path) -> bool {
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        if is_windows_excluded_path(path) {
+            return true;
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = path;
 
     false
@@ -74,6 +120,7 @@ pub fn should_skip_path(path: &Path) -> bool {
 /// are only counted once per scan.
 #[derive(Default)]
 pub struct InodeTracker {
+    #[cfg_attr(not(unix), allow(dead_code))]
     seen: HashSet<(u64, u64)>,
 }
 
@@ -126,7 +173,7 @@ where
         Err(_) => return (0, 0),
     };
 
-    if meta.file_type().is_symlink() {
+    if is_symlink_or_reparse(&meta) {
         return (0, 0);
     }
 
@@ -161,6 +208,16 @@ where
 
         if entry.file_type().is_symlink() {
             continue;
+        }
+
+        #[cfg(target_os = "windows")]
+        if entry.file_type().is_dir() {
+            if let Ok(m) = fs::symlink_metadata(entry.path()) {
+                if is_symlink_or_reparse(&m) {
+                    iter.skip_current_dir();
+                    continue;
+                }
+            }
         }
 
         count += 1;
@@ -217,7 +274,7 @@ where
         };
 
         // Do not follow top-level symlinks (e.g. /var -> private/var, /tmp -> private/tmp)
-        if meta.file_type().is_symlink() {
+        if is_symlink_or_reparse(&meta) {
             continue;
         }
 
@@ -241,6 +298,16 @@ where
 
                 if dir_entry.file_type().is_symlink() {
                     continue;
+                }
+
+                #[cfg(target_os = "windows")]
+                if dir_entry.file_type().is_dir() {
+                    if let Ok(m) = fs::symlink_metadata(dir_entry.path()) {
+                        if is_symlink_or_reparse(&m) {
+                            iter.skip_current_dir();
+                            continue;
+                        }
+                    }
                 }
 
                 total_items += 1;
@@ -369,7 +436,7 @@ where
             Err(_) => continue,
         };
 
-        if meta.file_type().is_symlink() {
+        if is_symlink_or_reparse(&meta) {
             continue;
         }
 
@@ -403,10 +470,16 @@ pub fn scan_space_lens() -> Result<Vec<ScanResult>, String> {
 pub fn scan_large_files(min_bytes: u64) -> Result<Vec<ScanResult>, String> {
     let home = dirs::home_dir().ok_or_else(|| "Home directory not found".to_string())?;
     let dirs_to_scan = [
-        home.join("Downloads"),
-        home.join("Documents"),
-        home.join("Desktop"),
-        home.join("Movies"),
+        dirs::download_dir().unwrap_or_else(|| home.join("Downloads")),
+        dirs::document_dir().unwrap_or_else(|| home.join("Documents")),
+        dirs::desktop_dir().unwrap_or_else(|| home.join("Desktop")),
+        dirs::video_dir().unwrap_or_else(|| {
+            if cfg!(target_os = "windows") {
+                home.join("Videos")
+            } else {
+                home.join("Movies")
+            }
+        }),
     ];
 
     let mut tracker = InodeTracker::new();
@@ -457,6 +530,17 @@ pub fn scan_large_files(min_bytes: u64) -> Result<Vec<ScanResult>, String> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn skips_windows_protected_folders() {
+        assert!(should_skip_path(Path::new(r"C:\$Recycle.Bin")));
+        assert!(should_skip_path(Path::new(r"C:\System Volume Information")));
+        assert!(should_skip_path(Path::new(r"C:\Windows\WinSxS")));
+        assert!(!should_skip_path(Path::new(r"C:\Users")));
+        assert!(!should_skip_path(Path::new(r"C:\Windows")));
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn skips_apfs_duplicate_volumes() {
         assert!(should_skip_path(Path::new("/System/Volumes/Data")));

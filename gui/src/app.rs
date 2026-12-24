@@ -1,12 +1,14 @@
 use crate::menus::*;
+use crate::platform;
 use crate::theme::*;
+use crate::titlebar;
 use crate::tray::MenuBarMonitor;
 use gpui::{
     div, prelude::*, px, rgb, rgba, size, Context, FocusHandle, KeyDownEvent, MouseButton, Pixels,
-    Window,
+    Window, WindowControlArea,
 };
 use mcclean_core::{
-    apps::{find_associated_files, scan_apps, scan_orphaned_app_data, OrphanedAppData},
+    apps::{find_associated_files, scan_apps, scan_orphaned_app_data, uninstall_app, OrphanedAppData},
     brew::{scan_brew, uninstall_brew, update_brew, update_brew_package},
     dev::scan_dev_tools,
     duplicates::{scan_duplicates, DuplicateGroup},
@@ -39,7 +41,7 @@ pub enum ConfirmAction {
     CleanOldDuplicates(usize),
     CleanStaleDev(u64, usize),
     KillProcess(u32, String),
-    UninstallBrew(String),
+    UninstallBrew(String, String),
     TrashApp(String, String),
     TrashOrphan(String, String),
     EvictICloud(String, String),
@@ -53,8 +55,8 @@ impl ConfirmAction {
             ConfirmAction::CleanOldDuplicates(_) => "Limpiar Copias Duplicadas",
             ConfirmAction::CleanStaleDev(_, _) => "Limpiar Proyectos Antiguos",
             ConfirmAction::KillProcess(_, _) => "Finalizar Proceso",
-            ConfirmAction::UninstallBrew(_) => "Desinstalar Paquete Homebrew",
-            ConfirmAction::TrashApp(_, _) => "Mover Aplicación a la Papelera",
+            ConfirmAction::UninstallBrew(_, _) => platform::PKG_UNINSTALL_CONFIRM_TITLE,
+            ConfirmAction::TrashApp(_, _) => platform::APP_CONFIRM_TITLE,
             ConfirmAction::TrashOrphan(_, _) => "Eliminar Restos Huérfanos",
             ConfirmAction::EvictICloud(_, _) => "Liberar Copia Local de iCloud",
         }
@@ -83,11 +85,19 @@ impl ConfirmAction {
             ConfirmAction::KillProcess(pid, name) => {
                 format!("Se cerrará forzosamente el proceso '{}' (PID {}). Los cambios sin guardar podrían perderse.", name, pid)
             }
-            ConfirmAction::UninstallBrew(name) => {
-                format!("Se ejecutará `brew uninstall` para eliminar '{}'.", name)
+            ConfirmAction::UninstallBrew(_, name) => {
+                format!(
+                    "Se ejecutará `{}` para eliminar '{}'.",
+                    platform::PKG_UNINSTALL_CMD_LABEL,
+                    name
+                )
             }
             ConfirmAction::TrashApp(_, name) => {
-                format!("Se moverá '{}' a la Papelera. Podrás restaurarla desde Finder si la necesitas.", name)
+                if platform::IS_MACOS {
+                    format!("Se moverá '{}' a la Papelera. Podrás restaurarla desde Finder si la necesitas.", name)
+                } else {
+                    format!("Se ejecutará el desinstalador de '{}'.", name)
+                }
             }
             ConfirmAction::TrashOrphan(_, name) => {
                 format!("Se moverá la carpeta huérfana '{}' a la Papelera.", name)
@@ -106,7 +116,8 @@ impl ConfirmAction {
             ConfirmAction::EvictICloud(_, _) => "Liberar Local",
             ConfirmAction::EmptyTrash => "Vaciar Papelera",
             ConfirmAction::KillProcess(_, _) => "Finalizar",
-            ConfirmAction::UninstallBrew(_) => "Desinstalar",
+            ConfirmAction::UninstallBrew(_, _) => "Desinstalar",
+            ConfirmAction::TrashApp(_, _) => platform::APP_CONFIRM_BTN,
             _ => "Confirmar",
         }
     }
@@ -217,7 +228,7 @@ impl McCleanApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let home = dirs::home_dir()
             .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| "/".to_string());
+            .unwrap_or_else(|| platform::DEFAULT_ROOT.to_string());
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
@@ -500,8 +511,43 @@ impl McCleanApp {
             ConfirmAction::CleanOldDuplicates(_) => self.clean_all_old_duplicates(cx),
             ConfirmAction::CleanStaleDev(days, _) => self.clean_stale_dev_projects(days, cx),
             ConfirmAction::KillProcess(pid, name) => self.kill_process_by_pid(pid, name, cx),
-            ConfirmAction::UninstallBrew(name) => self.run_brew_uninstall(name, cx),
-            ConfirmAction::TrashApp(path, name) => self.trash_path(path, name, cx),
+            ConfirmAction::UninstallBrew(target, display) => {
+                self.run_brew_uninstall(target, display, cx)
+            }
+            ConfirmAction::TrashApp(path, name) if platform::IS_MACOS => {
+                self.trash_path(path, name, cx)
+            }
+            ConfirmAction::TrashApp(path, name) => {
+                let p_clone = path.clone();
+                let n_clone = name.clone();
+                self.set_toast(format!("Desinstalando {}...", name), false, cx);
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { uninstall_app(&p_clone, &n_clone) });
+                cx.spawn(async move |this, cx| {
+                    let res = task.await;
+                    let _ = this.update(cx, |app, cx| match res {
+                        Ok(true) => {
+                            app.apps.retain(|a| !(a.name == name && a.path == path));
+                            app.trash_bytes = get_trash_size().unwrap_or(app.trash_bytes);
+                            app.set_toast(
+                                format!("Aplicación desinstalada: {}", name),
+                                false,
+                                cx,
+                            );
+                        }
+                        Ok(false) => app.set_toast(
+                            format!("La desinstalación de {} fue cancelada o falló.", name),
+                            true,
+                            cx,
+                        ),
+                        Err(e) => {
+                            app.set_toast(format!("Error al desinstalar {}: {}", name, e), true, cx)
+                        }
+                    });
+                })
+                .detach();
+            }
             ConfirmAction::TrashOrphan(path, name) => {
                 if move_to_trash(&path).is_ok() {
                     self.orphaned_apps.retain(|o| o.path != path);
@@ -818,7 +864,7 @@ impl McCleanApp {
             return;
         }
         self.brew_busy = true;
-        self.set_toast("Actualizando paquetes de Homebrew...", false, cx);
+        self.set_toast(platform::PKG_UPGRADING_TOAST, false, cx);
 
         let task = cx.background_executor().spawn(async { update_brew() });
         cx.spawn(async move |this, cx| {
@@ -827,10 +873,10 @@ impl McCleanApp {
                 app.brew_busy = false;
                 match res {
                     Ok(true) => {
-                        app.set_toast("Homebrew actualizado correctamente.", false, cx);
+                        app.set_toast(platform::PKG_UPGRADED_TOAST, false, cx);
                         app.trigger_brew_scan(cx);
                     }
-                    Ok(false) => app.set_toast("brew upgrade terminó con advertencias.", true, cx),
+                    Ok(false) => app.set_toast(platform::PKG_UPGRADE_WARN_TOAST, true, cx),
                     Err(e) => app.set_toast(format!("Error: {}", e), true, cx),
                 }
             });
@@ -842,7 +888,11 @@ impl McCleanApp {
         if self.brew_busy {
             return;
         }
-        let pkg = raw_name.split(' ').next().unwrap_or(&raw_name).to_string();
+        let pkg = if platform::IS_MACOS {
+            raw_name.split(' ').next().unwrap_or(&raw_name).to_string()
+        } else {
+            raw_name.trim().to_string()
+        };
         self.brew_busy = true;
         self.set_toast(format!("Actualizando {}...", pkg), false, cx);
 
@@ -866,15 +916,31 @@ impl McCleanApp {
         .detach();
     }
 
-    pub fn run_brew_uninstall(&mut self, raw_name: String, cx: &mut Context<Self>) {
+    pub fn run_brew_uninstall(
+        &mut self,
+        target: String,
+        display: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.brew_busy {
             return;
         }
-        let pkg = raw_name.split(' ').next().unwrap_or(&raw_name).to_string();
+        let pkg = if platform::IS_MACOS {
+            target.split(' ').next().unwrap_or(&target).to_string()
+        } else {
+            target.trim().to_string()
+        };
         self.brew_busy = true;
-        self.set_toast(format!("Desinstalando {}...", pkg), false, cx);
+        let label = if platform::IS_MACOS {
+            pkg.clone()
+        } else {
+            display.clone()
+        };
+        self.set_toast(format!("Desinstalando {}...", label), false, cx);
 
         let pkg_clone = pkg.clone();
+        let target_clone = target.clone();
+        let display_clone = display.clone();
         let task = cx
             .background_executor()
             .spawn(async move { uninstall_brew(&pkg_clone) });
@@ -884,10 +950,20 @@ impl McCleanApp {
                 app.brew_busy = false;
                 match res {
                     Ok(true) => {
-                        app.brew_items.retain(|i| i.name != raw_name);
-                        app.set_toast(format!("{} desinstalado.", pkg), false, cx);
+                        app.brew_items.retain(|i| {
+                            if platform::IS_MACOS {
+                                i.name != display_clone
+                            } else {
+                                i.path != target_clone
+                            }
+                        });
+                        app.set_toast(format!("{} desinstalado.", label), false, cx);
                     }
-                    _ => app.set_toast(format!("No se pudo desinstalar {}.", pkg), true, cx),
+                    _ => app.set_toast(
+                        format!("No se pudo desinstalar {}.", label),
+                        true,
+                        cx,
+                    ),
                 }
             });
         })
@@ -903,7 +979,7 @@ impl McCleanApp {
 
         let home = dirs::home_dir()
             .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| "/".to_string());
+            .unwrap_or_else(|| platform::DEFAULT_ROOT.to_string());
 
         let task = cx
             .background_executor()
@@ -972,7 +1048,11 @@ impl McCleanApp {
                         cx,
                     );
                 }
-                Err(e) => app.set_toast(format!("Error launchctl: {}", e), true, cx),
+                Err(e) => app.set_toast(
+                    format!("{}: {}", platform::STARTUP_ERROR_PREFIX, e),
+                    true,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -1043,6 +1123,17 @@ impl McCleanApp {
             Ok(false) => self.set_toast(format!("No se pudo finalizar {} (permisos).", name), true, cx),
             Err(e) => self.set_toast(format!("Error: {}", e), true, cx),
         }
+    }
+
+    /// Products such as Office register several entries for one install folder;
+    /// each folder counts once towards the total.
+    pub fn apps_total_size(&self) -> u64 {
+        let mut seen = std::collections::HashSet::new();
+        self.apps
+            .iter()
+            .filter(|a| !a.is_directory || seen.insert(a.path.to_lowercase()))
+            .map(|a| a.size)
+            .sum()
     }
 
     pub fn trash_path(&mut self, path: String, label: String, cx: &mut Context<Self>) {
@@ -1343,7 +1434,7 @@ impl McCleanApp {
                         ACCENT_PRIMARY,
                     ))
                     .child(self.render_mini_bar(
-                        "Disco (APFS)",
+                        platform::DISK_LABEL,
                         format!("{:.0}%", disk_pct),
                         disk_pct,
                         SEMANTIC_WARN,
@@ -1374,6 +1465,7 @@ impl McCleanApp {
             .justify_between()
             .px_3()
             .pb_3()
+            .when(!platform::IS_MACOS, |d| d.pt(titlebar::RESIZE_EDGE))
             .child(
                 div()
                     .flex()
@@ -1381,19 +1473,21 @@ impl McCleanApp {
                     .gap_2()
                     .flex_1()
                     .overflow_hidden()
-                    .child(
-                        // Top 38px native macOS titlebar drag/zoom region above sidebar
-                        div()
-                            .id("sidebar-titlebar-drag")
-                            .h(px(38.0))
-                            .w_full()
-                            .flex_shrink_0()
-                            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                                if event.click_count == 2 {
-                                    window.zoom_window();
-                                }
-                            }),
-                    )
+                    .when(platform::IS_MACOS, |d| {
+                        d.child(
+                            // Top 38px native macOS titlebar drag/zoom region above sidebar
+                            div()
+                                .id("sidebar-titlebar-drag")
+                                .h(px(38.0))
+                                .w_full()
+                                .flex_shrink_0()
+                                .on_mouse_down(MouseButton::Left, |event, window, _| {
+                                    if event.click_count == 2 {
+                                        window.zoom_window();
+                                    }
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .px_2()
@@ -1406,6 +1500,12 @@ impl McCleanApp {
                                     .text_base()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
+                                    .when(!platform::IS_MACOS, |d| {
+                                        d.flex_1()
+                                            .py(px(6.0))
+                                            .occlude()
+                                            .window_control_area(WindowControlArea::Drag)
+                                    })
                                     .child("McClean"),
                             )
                             .child(
@@ -1428,7 +1528,7 @@ impl McCleanApp {
                                         }
                                         cx.notify();
                                     }))
-                                    .child("⌘K"),
+                                    .child(platform::SEARCH_SHORTCUT),
                             ),
                     )
                     .child(
@@ -1443,7 +1543,7 @@ impl McCleanApp {
                             .child(nav_item("nav-dash", "Resumen", ActiveTab::Dashboard))
                             .child(nav_item("nav-procs", "Procesos", ActiveTab::Processes))
                             .child(group_title("LIMPIEZA"))
-                            .child(nav_item("nav-storage", "Radiografía Mac", ActiveTab::Storage))
+                            .child(nav_item("nav-storage", platform::STORAGE_NAV_LABEL, ActiveTab::Storage))
                             .child(nav_item(
                                 "nav-explorer",
                                 "Explorador de Espacio",
@@ -1466,7 +1566,7 @@ impl McCleanApp {
                                 "Aplicaciones",
                                 ActiveTab::Applications,
                             ))
-                            .child(nav_item("nav-brew", "Homebrew", ActiveTab::Homebrew))
+                            .child(nav_item("nav-brew", platform::PKG_NAV_LABEL, ActiveTab::Homebrew))
                             .child(nav_item(
                                 "nav-dev",
                                 "Herramientas Dev",
@@ -1526,7 +1626,7 @@ impl McCleanApp {
                     ),
             )
     }
-    fn render_compact_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_compact_topbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs: [(&'static str, &'static str, ActiveTab); 12] = [
             ("tb-dash", "Resumen", ActiveTab::Dashboard),
             ("tb-storage", "Radiografía", ActiveTab::Storage),
@@ -1535,7 +1635,7 @@ impl McCleanApp {
             ("tb-large", "Grandes", ActiveTab::LargeFiles),
             ("tb-dups", "Duplicados", ActiveTab::Duplicates),
             ("tb-apps", "Apps", ActiveTab::Applications),
-            ("tb-brew", "Brew", ActiveTab::Homebrew),
+            ("tb-brew", platform::PKG_COMPACT_LABEL, ActiveTab::Homebrew),
             ("tb-dev", "Dev", ActiveTab::DevTools),
             ("tb-startup", "Inicio", ActiveTab::Startup),
             ("tb-privacy", "Privacidad", ActiveTab::Privacy),
@@ -1587,14 +1687,16 @@ impl McCleanApp {
             .bg(rgb(BG_SIDEBAR))
             .border_b_1()
             .border_color(rgb(BORDER_SUBTLE))
-            .pt(px(10.0))
-            .pb(px(10.0))
-            .pl(px(82.0)) // Clear macOS traffic lights
-            .pr_3()
-            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count == 2 {
-                    window.zoom_window();
-                }
+            .when(platform::IS_MACOS, |d| {
+                d.pt(px(10.0)).pb(px(10.0)).pl(px(82.0)).pr_3()
+            })
+            .when(!platform::IS_MACOS, |d| d.h(px(44.0)).flex_shrink_0().pl_3())
+            .when(platform::IS_MACOS, |d| {
+                d.on_mouse_down(MouseButton::Left, |event, window, _| {
+                    if event.click_count == 2 {
+                        window.zoom_window();
+                    }
+                })
             })
             .flex()
             .items_center()
@@ -1620,6 +1722,10 @@ impl McCleanApp {
                     .child("☰"),
             )
             .child(tab_strip)
+            .when(!platform::IS_MACOS, |d| {
+                d.child(titlebar::drag_area().w(px(28.0)))
+                    .children(titlebar::caption_buttons(window))
+            })
     }
 }
 
@@ -1672,8 +1778,11 @@ impl Render for McCleanApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
+                .on_mouse_down(MouseButton::Left, |event, window, cx| {
+                    // Minimize / maximize / close keep working behind the dialog.
+                    if platform::IS_MACOS || !titlebar::over_caption_buttons(event.position, window) {
+                        cx.stop_propagation();
+                    }
                 })
                 .child(
                     div()
@@ -1823,11 +1932,7 @@ impl Render for McCleanApp {
                 this.handle_key_down(event, cx);
             }))
             .on_action(cx.listener(|this, _: &AboutApp, _, cx| {
-                this.set_toast(
-                    "McClean 0.2.0 — Utilidad nativa de almacenamiento para macOS",
-                    false,
-                    cx,
-                );
+                this.set_toast(platform::ABOUT_TEXT, false, cx);
             }))
             .on_action(cx.listener(|this, _: &QuickSearch, _, cx| {
                 this.search_open = !this.search_open;
@@ -1922,7 +2027,7 @@ impl Render for McCleanApp {
                 if show_sidebar {
                     root.flex_row().child(self.render_sidebar(cx))
                 } else {
-                    root.flex_col().child(self.render_compact_topbar(cx))
+                    root.flex_col().child(self.render_compact_topbar(window, cx))
                 }
             })
             .child(
@@ -1935,7 +2040,7 @@ impl Render for McCleanApp {
                     .flex_col()
                     .overflow_hidden()
                     // Dedicated 38px macOS titlebar strip: double-click expands/restores without Full Screen
-                    .when(show_sidebar, |d| {
+                    .when(show_sidebar && platform::IS_MACOS, |d| {
                         d.child(
                             div()
                                 .id("main-titlebar-drag")
@@ -1949,11 +2054,26 @@ impl Render for McCleanApp {
                                 }),
                         )
                     })
+                    .when(show_sidebar && !platform::IS_MACOS, |d| {
+                        d.child(
+                            div()
+                                .h(titlebar::HEIGHT)
+                                .w_full()
+                                .flex_shrink_0()
+                                .flex()
+                                .child(titlebar::drag_area().flex_1())
+                                .children(titlebar::caption_buttons(window)),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_h_0()
-                            .pt(if show_sidebar { px(0.0) } else { pad_top })
+                            .pt(if show_sidebar {
+                                px(0.0)
+                            } else {
+                                pad_top
+                            })
                             .px(pad_x)
                             .pb_5()
                             .flex()

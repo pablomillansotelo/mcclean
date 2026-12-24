@@ -7,48 +7,92 @@ on:
   workflow_dispatch:
 
 jobs:
-  release:
+  release-macos:
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos-latest]
-    runs-on: ${{ matrix.platform }}
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build macOS GUI and TUI
+        run: cargo build --release -p mcclean-gui -p mcclean-tui
+
+      - name: Package macOS .app bundle
+        run: |
+          mkdir -p target/release/McClean.app/Contents/MacOS target/release/McClean.app/Contents/Resources
+          cp target/release/mcclean-gui target/release/McClean.app/Contents/MacOS/McClean
+          chmod +x target/release/McClean.app/Contents/MacOS/McClean
+          if [ -f gui/assets/icon.icns ]; then
+            cp gui/assets/icon.icns target/release/McClean.app/Contents/Resources/icon.icns
+          fi
+          cat > target/release/McClean.app/Contents/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>CFBundleDevelopmentRegion</key>
+          	<string>Spanish</string>
+          	<key>CFBundleDisplayName</key>
+          	<string>McClean</string>
+          	<key>CFBundleExecutable</key>
+          	<string>McClean</string>
+          	<key>CFBundleIconFile</key>
+          	<string>icon.icns</string>
+          	<key>CFBundleIdentifier</key>
+          	<string>com.pablomillansotelo.mcclean</string>
+          	<key>CFBundleInfoDictionaryVersion</key>
+          	<string>6.0</string>
+          	<key>CFBundleName</key>
+          	<string>McClean</string>
+          	<key>CFBundlePackageType</key>
+          	<string>APPL</string>
+          	<key>CFBundleShortVersionString</key>
+          	<string>0.2.0</string>
+          	<key>CFBundleVersion</key>
+          	<string>0.2.0</string>
+          	<key>LSMinimumSystemVersion</key>
+          	<string>13.0</string>
+          	<key>NSHighResolutionCapable</key>
+          	<true/>
+          	<key>NSRequiresAquaSystemAppearance</key>
+          	<false/>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - target/release/McClean.app
+          ditto -c -k --keepParent target/release/McClean.app target/release/McClean-macos.zip
+
+      - name: Upload macOS assets to Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
-          node-version: 20
+          files: |
+            target/release/McClean-macos.zip
+            target/release/mcclean-tui
+
+  release-windows:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install frontend dependencies
-        working-directory: ./app
-        run: npm install
+      - name: Build and package Windows binaries
+        shell: pwsh
+        run: ./scripts/bundle_windows.ps1
 
-      - name: Build and Release Tauri app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: ./app
-          tagName: ${{ github.ref_name }}
-          releaseName: 'McClean ${{ github.ref_name }}'
-          releaseBody: 'Descarga la app (.dmg) o la herramienta de línea de comandos (mcclean-tui) en los Assets abajo.'
-          releaseDraft: false
-          prerelease: false
-
-      - name: Build TUI CLI
-        run: cargo build --release --bin mcclean-tui
-
-      - name: Upload TUI to Release
+      - name: Upload Windows assets to Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: target/release/mcclean-tui
+          files: target/release/McClean-windows-x64.zip

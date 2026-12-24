@@ -2,7 +2,6 @@
 members = [
     "core",
     "tui",
-    "gui",
-    "app/src-tauri"
+    "gui"
 ]
 resolver = "2"

@@ -1,4 +1,5 @@
 use crate::app::McCleanApp;
+use crate::platform;
 use crate::theme::*;
 use gpui::{div, prelude::*, px, rgb, Context, SharedString};
 
@@ -8,7 +9,7 @@ impl McCleanApp {
         let can_back = !self.explorer_history.is_empty();
         let home = dirs::home_dir()
             .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| "/".to_string());
+            .unwrap_or_else(|| platform::DEFAULT_ROOT.to_string());
 
         let jump_pill = |id: &'static str, label: &'static str, target: String| {
             let active = self.explorer_path == target;
@@ -115,6 +116,7 @@ impl McCleanApp {
                     ),
             );
 
+        #[cfg(not(target_os = "windows"))]
         let shortcuts = div()
             .flex()
             .flex_wrap()
@@ -137,6 +139,31 @@ impl McCleanApp {
             ))
             .child(jump_pill("jmp-root", "Disco (/)", "/".to_string()));
 
+        #[cfg(target_os = "windows")]
+        let shortcuts = {
+            let local_appdata = std::env::var("LOCALAPPDATA")
+                .unwrap_or_else(|_| format!("{}\\AppData\\Local", home));
+            let downloads = dirs::download_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| format!("{}\\Downloads", home));
+            let sys_drive = std::env::var("SystemDrive")
+                .unwrap_or_else(|_| "C:".to_string());
+            let drive_root = format!("{}\\", sys_drive.trim_end_matches('\\'));
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(jump_pill("jmp-home", "Usuario", home.clone()))
+                .child(jump_pill("jmp-lib", "AppData", local_appdata))
+                .child(jump_pill("jmp-dl", "Descargas", downloads))
+                .child(jump_pill(
+                    "jmp-apps",
+                    "Program Files",
+                    r"C:\Program Files".to_string(),
+                ))
+                .child(jump_pill("jmp-root", "Disco (C:\\)", drive_root))
+        };
+
         if self.explorer_loading {
             return div()
                 .flex()
@@ -146,8 +173,8 @@ impl McCleanApp {
                 .child(header)
                 .child(shortcuts)
                 .child(loading_card(
-                    "Calculando tamaños físicos APFS...",
-                    "Excluyendo firmlinks duplicados y midiendo bloques asignados en disco",
+                    platform::EXPLORER_LOADING_TITLE,
+                    platform::EXPLORER_LOADING_SUBTITLE,
                 ));
         }
 
@@ -261,7 +288,7 @@ impl McCleanApp {
                                     .on_click(move |_, _, _| {
                                         reveal_in_finder(&path_finder);
                                     })
-                                    .child("Finder"),
+                                    .child(platform::FILE_MANAGER_NAME),
                             )
                             .child(
                                 div()

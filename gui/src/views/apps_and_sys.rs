@@ -1,11 +1,12 @@
 use crate::app::{ConfirmAction, McCleanApp, SortMode};
+use crate::platform;
 use crate::theme::*;
 use gpui::{div, prelude::*, px, rgb, Context, SharedString};
 use mcclean_core::storage::open_full_disk_access_settings;
 
 impl McCleanApp {
     pub fn render_applications_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let total: u64 = self.apps.iter().map(|i| i.size).sum();
+        let total = self.apps_total_size();
         let orphans_total: u64 = self.orphaned_apps.iter().map(|o| o.size).sum();
 
         let header = div()
@@ -162,7 +163,7 @@ impl McCleanApp {
                     .child(header)
                     .child(loading_card(
                         "Buscando restos huérfanos...",
-                        "Comparando ~/Library contra las apps actualmente instaladas",
+                        platform::APP_ORPHANS_LOADING_SUBTITLE,
                     ));
             }
             let mut orphans: Vec<_> = self
@@ -263,7 +264,7 @@ impl McCleanApp {
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
                                         .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                        .child("Finder"),
+                                        .child(platform::FILE_MANAGER_NAME),
                                 )
                                 .child(
                                     div()
@@ -314,8 +315,8 @@ impl McCleanApp {
                 .size_full()
                 .child(header)
                 .child(loading_card(
-                    "Escaneando /Applications...",
-                    "Midiendo tamaño físico real de cada aplicación instalada",
+                    platform::APP_SCAN_LOADING_TITLE,
+                    platform::APP_SCAN_LOADING_SUBTITLE,
                 ));
         }
 
@@ -408,19 +409,21 @@ impl McCleanApp {
                                             "Ver restos"
                                         }),
                                 )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("app-f-{}", i)))
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(BG_ELEVATED))
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                        .child("Finder"),
-                                )
+                                .when(platform::IS_MACOS || std::path::Path::new(&p_finder).exists(), |d| {
+                                    d.child(
+                                        div()
+                                            .id(SharedString::from(format!("app-f-{}", i)))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(BG_ELEVATED))
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .cursor_pointer()
+                                            .on_click(move |_, _, _| reveal_in_finder(&p_finder))
+                                            .child(platform::FILE_MANAGER_NAME),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .id(SharedString::from(format!("app-t-{}", i)))
@@ -441,7 +444,7 @@ impl McCleanApp {
                                                 cx,
                                             );
                                         }))
-                                        .child("Papelera"),
+                                        .child(platform::APP_ACTION_LABEL),
                                 ),
                         ),
                 );
@@ -459,7 +462,7 @@ impl McCleanApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_DIM))
-                            .child("No se encontraron archivos asociados en ~/Library."),
+                            .child(platform::APP_NO_LEFTOVERS),
                     );
                 } else {
                     for (fi, lf) in files.iter().enumerate() {
@@ -492,7 +495,7 @@ impl McCleanApp {
                                                 .on_click(move |_, _, _| {
                                                     reveal_in_finder(&lf_finder)
                                                 })
-                                                .child("Finder"),
+                                                .child(platform::FILE_MANAGER_NAME),
                                         )
                                         .child(
                                             div()
@@ -558,15 +561,16 @@ impl McCleanApp {
                             .text_2xl()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child("Homebrew"),
+                            .child(platform::PKG_TITLE),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
                             .child(format!(
-                                "{} fórmulas detectadas (outdated + leaves)",
-                                self.brew_items.len()
+                                "{} {}",
+                                self.brew_items.len(),
+                                platform::PKG_COUNT_SUFFIX
                             )),
                     ),
             )
@@ -625,8 +629,8 @@ impl McCleanApp {
                 .size_full()
                 .child(header)
                 .child(loading_card(
-                    "Consultando Homebrew...",
-                    "Leyendo fórmulas desactualizadas y paquetes instalados",
+                    platform::PKG_LOADING_TITLE,
+                    platform::PKG_LOADING_SUBTITLE,
                 ));
         }
 
@@ -638,16 +642,23 @@ impl McCleanApp {
                 .size_full()
                 .child(header)
                 .child(empty_card(
-                    "Sin paquetes de Homebrew",
-                    "No se detectaron fórmulas instaladas o Homebrew no está disponible.",
+                    platform::PKG_EMPTY_TITLE,
+                    platform::PKG_EMPTY_SUBTITLE,
                 ));
         }
 
         let mut rows = div().flex().flex_col().gap_2();
         for (i, item) in self.brew_items.iter().enumerate() {
             let is_outdated = item.name.contains("(Outdated)");
-            let name_up = item.name.clone();
+            let pkg_target = if platform::IS_MACOS {
+                item.name.clone()
+            } else {
+                item.path.clone()
+            };
+            let target_up = pkg_target.clone();
+            let target_un = pkg_target;
             let name_un = item.name.clone();
+            let show_id = !platform::IS_MACOS && !item.path.is_empty();
 
             rows = rows.child(
                 div()
@@ -663,25 +674,46 @@ impl McCleanApp {
                     .gap_4()
                     .child(
                         div()
+                            .when(!platform::IS_MACOS, |d| {
+                                d.flex_1().min_w(px(160.0)).overflow_hidden()
+                            })
                             .flex()
-                            .items_center()
-                            .gap_2()
+                            .flex_col()
+                            .gap_1()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(item.name.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(item.name.clone()),
+                                    )
+                                    .when(!item.scan_type.is_empty(), |d| {
+                                        d.child(pill_badge(
+                                            if item.scan_type.contains('→') {
+                                                item.scan_type.clone()
+                                            } else {
+                                                format!("v{}", item.scan_type)
+                                            },
+                                            BG_ELEVATED,
+                                            TEXT_MUTED,
+                                        ))
+                                    })
+                                    .when(is_outdated, |d| {
+                                        d.child(pill_badge("Actualizable", SEMANTIC_WARN_BG, SEMANTIC_WARN))
+                                    }),
                             )
-                            .when(!item.scan_type.is_empty(), |d| {
-                                d.child(pill_badge(
-                                    format!("v{}", item.scan_type),
-                                    BG_ELEVATED,
-                                    TEXT_MUTED,
-                                ))
-                            })
-                            .when(is_outdated, |d| {
-                                d.child(pill_badge("Actualizable", SEMANTIC_WARN_BG, SEMANTIC_WARN))
+                            .when(show_id, |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_DIM))
+                                        .child(item.path.clone()),
+                                )
                             }),
                     )
                     .child(
@@ -710,7 +742,7 @@ impl McCleanApp {
                                         .text_color(rgb(0xffffff))
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.run_brew_upgrade_one(name_up.clone(), cx);
+                                            this.run_brew_upgrade_one(target_up.clone(), cx);
                                         }))
                                         .child("Actualizar"),
                                 )
@@ -728,7 +760,10 @@ impl McCleanApp {
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.request_confirm(
-                                            ConfirmAction::UninstallBrew(name_un.clone()),
+                                            ConfirmAction::UninstallBrew(
+                                                target_un.clone(),
+                                                name_un.clone(),
+                                            ),
                                             cx,
                                         );
                                     }))
@@ -887,7 +922,7 @@ impl McCleanApp {
                 .child(header)
                 .child(loading_card(
                     "Buscando artefactos de desarrollo...",
-                    "Escaneando proyectos en ~ y contenedores/imágenes de Docker y Podman",
+                    platform::DEV_LOADING_SUBTITLE,
                 ));
         }
 
@@ -1030,7 +1065,7 @@ impl McCleanApp {
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .cursor_pointer()
                                         .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                        .child("Finder"),
+                                        .child(platform::FILE_MANAGER_NAME),
                                 )
                             })
                             .child(
@@ -1138,8 +1173,9 @@ impl McCleanApp {
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
                             .child(format!(
-                                "{} LaunchAgents y LaunchDaemons detectados",
-                                self.startup_items.len()
+                                "{} {}",
+                                self.startup_items.len(),
+                                platform::STARTUP_SUBTITLE_SUFFIX
                             )),
                     ),
             )
@@ -1172,8 +1208,8 @@ impl McCleanApp {
                 .size_full()
                 .child(header)
                 .child(loading_card(
-                    "Leyendo LaunchAgents y LaunchDaemons...",
-                    "Consultando servicios de inicio en macOS",
+                    platform::STARTUP_LOADING_TITLE,
+                    platform::STARTUP_LOADING_SUBTITLE,
                 ));
         }
 
@@ -1234,19 +1270,21 @@ impl McCleanApp {
                         div()
                             .flex()
                             .gap_2()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("st-f-{}", i)))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgb(BG_ELEVATED))
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                    .child("Finder"),
-                            )
+                            .when(platform::IS_MACOS || std::path::Path::new(&p_finder).exists(), |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("st-f-{}", i)))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(BG_ELEVATED))
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, _| reveal_in_finder(&p_finder))
+                                        .child(platform::FILE_MANAGER_NAME),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(SharedString::from(format!("st-t-{}", i)))
@@ -1316,7 +1354,7 @@ impl McCleanApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
-                            .child("Historial y rastros locales de navegadores (Safari, Chrome, Firefox)"),
+                            .child(platform::PRIVACY_SUBTITLE),
                     ),
             )
             .child(
@@ -1466,7 +1504,7 @@ impl McCleanApp {
                                     .text_color(rgb(TEXT_PRIMARY))
                                     .cursor_pointer()
                                     .on_click(move |_, _, _| reveal_in_finder(&p_finder))
-                                    .child("Finder"),
+                                    .child(platform::FILE_MANAGER_NAME),
                             )
                             .child(
                                 div()

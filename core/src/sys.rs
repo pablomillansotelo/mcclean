@@ -74,7 +74,19 @@ pub fn get_system_stats() -> Result<SystemStats, String> {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    // The UI labels this figure as the system drive, so external and network
+    // drives must not be added to it.
+    #[cfg(target_os = "windows")]
+    {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let root = std::path::PathBuf::from(format!("{}\\", drive));
+        if let Some(disk) = disks.iter().find(|d| d.mount_point() == root) {
+            total_disk = disk.total_space();
+            free_disk = disk.available_space();
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         for disk in &disks {
             total_disk += disk.total_space();
@@ -111,6 +123,9 @@ pub struct ProcessInfo {
 
 pub fn get_processes() -> Result<Vec<ProcessInfo>, String> {
     let mut sys = System::new_all();
+    // Windows only reports per-process CPU between two samples spaced this far apart.
+    #[cfg(target_os = "windows")]
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     sys.refresh_all();
     
     let mut processes = Vec::new();

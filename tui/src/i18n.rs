@@ -22,7 +22,13 @@ pub fn t<'a>(key: &'a str, lang: &Language) -> &'a str {
             "menu_dashboard" => "📊 Ver Resumen (Dashboard)",
             "menu_system" => "🧹 Sistema (Cachés, Logs, etc.)",
             "menu_dev" => "📦 Developer (node_modules, cachés, etc.)",
-            "menu_brew" => "☕ Homebrew (Limpiar Paquetes)",
+            "menu_brew" => {
+                if cfg!(target_os = "windows") {
+                    "📦 Winget (Limpiar Paquetes)"
+                } else {
+                    "☕ Homebrew (Limpiar Paquetes)"
+                }
+            }
             "menu_space" => "🔍 Lente de Espacio (Análisis de Carpeta)",
             "menu_exit" => "❌ Salir",
             "scanning" => "Escaneando...",
@@ -30,10 +36,22 @@ pub fn t<'a>(key: &'a str, lang: &Language) -> &'a str {
             "scanning_done" => "Escaneo finalizado",
             "dash_sys" => "Basura del Sistema:",
             "dash_dev" => "Proyectos Dev:",
-            "dash_brew" => "Hojas de Homebrew:",
+            "dash_brew" => {
+                if cfg!(target_os = "windows") {
+                    "Paquetes de Winget:"
+                } else {
+                    "Hojas de Homebrew:"
+                }
+            }
             "packages" => "paquetes",
             "found_items" => "¡Listo! Encontramos {} elementos ({} MB).",
-            "no_items" => "No se encontró nada. ¡Tu Mac está limpia!",
+            "no_items" => {
+                if cfg!(target_os = "windows") {
+                    "No se encontró nada. ¡Tu PC está limpia!"
+                } else {
+                    "No se encontró nada. ¡Tu Mac está limpia!"
+                }
+            }
             "select_clean" => "Selecciona los elementos a limpiar (Espacio para seleccionar, Enter para confirmar)",
             "prompt_folder" => "Ingresa la ruta de la carpeta a analizar:",
             "space_title" => "Desglose de",
@@ -53,7 +71,13 @@ pub fn t<'a>(key: &'a str, lang: &Language) -> &'a str {
             "menu_dashboard" => "📊 View Dashboard Summary",
             "menu_system" => "🧹 System (Caches, Logs, etc.)",
             "menu_dev" => "📦 Developer (node_modules, caches, etc.)",
-            "menu_brew" => "☕ Homebrew (Clean Packages)",
+            "menu_brew" => {
+                if cfg!(target_os = "windows") {
+                    "📦 Winget (Clean Packages)"
+                } else {
+                    "☕ Homebrew (Clean Packages)"
+                }
+            }
             "menu_space" => "🔍 Space Lens (Folder Analysis)",
             "menu_exit" => "❌ Exit",
             "scanning" => "Scanning...",
@@ -61,10 +85,22 @@ pub fn t<'a>(key: &'a str, lang: &Language) -> &'a str {
             "scanning_done" => "Scan complete",
             "dash_sys" => "System Junk:",
             "dash_dev" => "Developer Projects:",
-            "dash_brew" => "Homebrew Leaves:",
+            "dash_brew" => {
+                if cfg!(target_os = "windows") {
+                    "Winget Packages:"
+                } else {
+                    "Homebrew Leaves:"
+                }
+            }
             "packages" => "packages",
             "found_items" => "Done! Found {} items ({} MB).",
-            "no_items" => "No items found. Your Mac is clean!",
+            "no_items" => {
+                if cfg!(target_os = "windows") {
+                    "No items found. Your PC is clean!"
+                } else {
+                    "No items found. Your Mac is clean!"
+                }
+            }
             "select_clean" => "Select items to clean (Space to select, Enter to confirm)",
             "prompt_folder" => "Enter folder path to analyze:",
             "space_title" => "Breakdown of",
